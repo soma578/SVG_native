@@ -3,7 +3,8 @@ import { test, expect } from '@playwright/test'
 const title = 'AED N@VI 設置情報（全国）'
 
 async function layerFrame(page) {
-  await expect.poll(() => page.frames().some((frame) => frame.url().includes('/aedNavi/aedNavi.html'))).toBe(true)
+  await expect.poll(() => page.frames().some((frame) => frame.url().includes('/aedNavi/aedNavi.html')),
+    { timeout: 30000 }).toBe(true)
   return page.frames().find((frame) => frame.url().includes('/aedNavi/aedNavi.html'))
 }
 
@@ -13,7 +14,9 @@ test('national AEDs use evacuation-style QTCT density and 26px individual pins',
     if (response.status() >= 400) failedRequests.set(response.url(), response.status())
   })
   await page.goto('/svgmap.html', { waitUntil: 'domcontentloaded' })
-  await expect.poll(() => page.evaluate(() => window.svgMap?.getRootLayersProps?.().length || 0)).toBeGreaterThan(0)
+  await expect.poll(() => page.evaluate(() => {
+    try { return window.svgMap?.getRootLayersProps?.().length || 0 } catch { return 0 }
+  })).toBeGreaterThan(0)
   await page.evaluate((name) => {
     const layer = window.svgMap.getRootLayersProps().find((entry) => entry.title === name)
     if (!layer) throw new Error('AED layer missing')
@@ -39,9 +42,14 @@ test('national AEDs use evacuation-style QTCT density and 26px individual pins',
   })
   await expect.poll(() => frame.evaluate(() => Number(window.svgImage?.documentElement?.getAttribute('data-native-poi-count'))),
     { timeout: 30000 }).toBeGreaterThan(0)
+  await expect.poll(() => frame.evaluate(() => window.svgImage
+    ?.querySelector('use[data-feature-id="aed-navi-47049"]')?.getAttribute('xlink:href')))
+    .toBe('#rep-pin-aedNavi-open-detail')
+  expect(await frame.evaluate(() => window.svgImage.getElementById('rep-pin-aedNavi-open-detail')
+    ?.querySelector('circle')?.getAttribute('fill'))).toBe('#087e63')
   const marker = await frame.evaluate(() => {
     const point = window.svgImage.querySelector('use[data-feature-id^="aed-navi-"]')
-    const icon = window.svgImage.getElementById('rep-pin-aedNavi-listed-detail')
+    const icon = window.svgImage.getElementById(point?.getAttribute('xlink:href')?.slice(1))
     return {
       id: point?.getAttribute('data-feature-id'),
       href: point?.getAttribute('xlink:href'),
@@ -52,14 +60,101 @@ test('national AEDs use evacuation-style QTCT density and 26px individual pins',
     }
   })
   expect(marker.id).toMatch(/^aed-navi-\d+$/)
-  expect(marker.href).toBe('#rep-pin-aedNavi-listed-detail')
+  expect(marker.href).toMatch(/^#rep-pin-aedNavi-(?:open|closed|unknown)-detail$/)
   expect(marker.iconRadius).toBe('12')
   expect(marker.schema.split(',')).toHaveLength(10)
   expect(marker.content.split(',')).toHaveLength(10)
   expect(JSON.parse(marker.feature).properties.aedId).toBeGreaterThan(0)
+  expect(marker.content.split(',')[2]).toBe(JSON.parse(marker.feature).status)
   expect(await frame.evaluate(() => Number(window.svgImage.documentElement.getAttribute('data-native-poi-count'))))
     .toBeLessThan(200)
   expect([...failedRequests].filter(([url]) => url.includes('/aedNavi/'))).toEqual([])
+})
+
+for (const { name, lat, lon, id } of [
+  { name: 'Tokyo', lat: 35.679265, lon: 139.759534, id: 'aed-navi-47298' },
+  { name: 'Sapporo', lat: 43.059622, lon: 141.350217, id: 'aed-navi-98296' },
+]) {
+  test(`national AED pin appears in ${name}`, async ({ page }) => {
+    await page.goto('/svgmap.html', { waitUntil: 'domcontentloaded' })
+    await expect.poll(() => page.evaluate(() => {
+      try { return window.svgMap?.getRootLayersProps?.().length || 0 } catch { return 0 }
+    })).toBeGreaterThan(0)
+    await page.evaluate((layerTitle) => {
+      const layer = window.svgMap.getRootLayersProps().find((entry) => entry.title === layerTitle)
+      window.svgMap.setRootLayersProps(layer.id, true, false)
+      window.svgMap.refreshScreen()
+    }, title)
+    const frame = await layerFrame(page)
+    await frame.waitForLoadState('domcontentloaded')
+    await page.evaluate(({ lat, lon }) => {
+      window.svgMap.setGeoViewPort(lat - 0.01, lon - 0.01, 0.02, 0.02)
+      window.svgMap.refreshScreen()
+    }, { lat, lon })
+    await expect.poll(() => frame.evaluate((targetId) => Boolean(
+      window.svgImage?.querySelector(`use[data-feature-id="${targetId}"]`)), id),
+    { timeout: 30000 }).toBe(true)
+  })
+}
+
+test('clicking an AED pin with a photo opens the official image', async ({ page }) => {
+  const id = 14882
+  const lat = 34.666269
+  const lon = 133.918584
+  let detailRequests = 0
+  await page.route('**/api/aed-navi-detail?*', (route) => {
+    detailRequests++
+    return route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({ record: { id, place_name: '写真ありのAED',
+        imagelist: '15/1561d8cac878769b5526bea495f1f1ac.png' } }),
+    })
+  })
+  await page.goto('/svgmap.html', { waitUntil: 'domcontentloaded' })
+  await expect.poll(() => page.evaluate(() => {
+    try { return window.svgMap?.getRootLayersProps?.().length || 0 } catch { return 0 }
+  })).toBeGreaterThan(0)
+  await page.evaluate(() => {
+    const original = window.svgMap.showModal.bind(window.svgMap)
+    window.svgMap.showModal = (content, ...args) => {
+      window.__aedModalContent = content
+      return original(content, ...args)
+    }
+  })
+  await page.evaluate((layerTitle) => {
+    const layer = window.svgMap.getRootLayersProps().find((entry) => entry.title === layerTitle)
+    window.svgMap.setRootLayersProps(layer.id, true, false)
+    window.svgMap.refreshScreen()
+  }, title)
+  const frame = await layerFrame(page)
+  await frame.waitForLoadState('domcontentloaded')
+  await page.evaluate(({ lat, lon }) => {
+    window.svgMap.setGeoViewPort(lat - 0.002, lon - 0.002, 0.004, 0.004)
+    window.svgMap.refreshScreen()
+  }, { lat, lon })
+  await expect.poll(() => frame.evaluate((targetId) => Boolean(
+    window.svgImage?.querySelector(`use[data-feature-id="aed-navi-${targetId}"]`)), id),
+  { timeout: 30000 }).toBe(true)
+  expect(await frame.evaluate((targetId) => window.svgImage
+    .querySelector(`use[data-feature-id="aed-navi-${targetId}"]`)?.getAttribute('xlink:href'), id))
+    .toBe('#rep-pin-aedNavi-unknown-detail')
+  expect(await frame.evaluate(() => window.svgImage.getElementById('rep-pin-aedNavi-unknown-detail')
+    ?.querySelector('circle')?.getAttribute('fill'))).toBe('#65758b')
+  const point = await page.evaluate(({ lat, lon }) => window.svgMap.geo2Screen(lat, lon), { lat, lon })
+  await page.mouse.click(point.x, point.y)
+  await page.locator('#ticker td span').first().dispatchEvent('mousedown')
+  await expect.poll(() => detailRequests, { timeout: 15000 }).toBeGreaterThan(0)
+  await expect.poll(() => page.evaluate(() => {
+    const image = window.__aedModalContent?.querySelector('img[alt="設置画像1"]')
+    return image && { src: image.src, href: image.closest('a')?.href }
+  })).toEqual({
+    src: 'https://aed-navi.jp/files/share/15/1561d8cac878769b5526bea495f1f1ac.png',
+    href: 'https://aed-navi.jp/files/share/15/1561d8cac878769b5526bea495f1f1ac.png',
+  })
+  await expect.poll(() => page.evaluate(() => {
+    const image = window.__aedModalContent?.querySelector('img[alt="設置画像1"]')
+    return Boolean(image?.complete && image.naturalWidth > 0)
+  }), { timeout: 15000 }).toBe(true)
 })
 
 test('AED property image itself opens the official photo', async ({ page }) => {

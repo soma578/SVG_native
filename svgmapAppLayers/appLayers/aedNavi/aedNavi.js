@@ -6,6 +6,7 @@ function start() {
   if (started) return
   started = true
   initRepresentativePinsLayer({ mode: 'portable', renderFeatureDetail: renderAedDetail })
+  window.setInterval(() => window.svgMap?.refreshScreen?.(), 60_000)
 }
 
 window.addEventListener('layerWebAppReady', start, { once: true })

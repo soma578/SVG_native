@@ -872,6 +872,7 @@ export const initRepresentativePinsLayer = ({
       state.codesLoaded.size,
       state.shards.summary.trees.size,
       state.shards.detail.trees.size,
+      typeof profile().statusForItem === 'function' ? Math.floor(Date.now() / 60000) : '',
       renderIsFallback ? 'fallback' : 'active',
       Number(geoViewBox.x).toFixed(4),
       Number(geoViewBox.y).toFixed(4),
@@ -900,6 +901,9 @@ export const initRepresentativePinsLayer = ({
     const groups = clearGroup();
     if (!groups) return;
     const { group } = groups;
+    const currentProfile = profile();
+    const statusContext = typeof currentProfile.statusContext === 'function'
+      ? currentProfile.statusContext(new Date()) : null;
     if (showDensity) {
       drawDensityCells(group, [
         ...selectQtctDensityCells({ tree: renderTree, view: geoViewBox, zoom: context.zoom }),
@@ -915,13 +919,16 @@ export const initRepresentativePinsLayer = ({
       const override = (applyOverlay && !rawItem.representative)
         ? state.statusOverlay[rawItem.id]
         : undefined;
-      const item = (override != null && override !== '') ? { ...rawItem, status: override } : rawItem;
-      const status = item.representative && profile().representativeStatus
-        ? profile().representativeStatus
+      let item = (override != null && override !== '') ? { ...rawItem, status: override } : rawItem;
+      if (!item.representative && override == null && typeof currentProfile.statusForItem === 'function') {
+        item = { ...item, status: currentProfile.statusForItem(item, statusContext) };
+      }
+      const status = item.representative && currentProfile.representativeStatus
+        ? currentProfile.representativeStatus
         : displayStatusForObservation(normalizeStatus(item.status), {
           record: item,
-          staleAfterMinutes: profile().observationStaleAfterMinutes,
-          expiredStatus: profile().expiredStatus || 'stale',
+          staleAfterMinutes: currentProfile.observationStaleAfterMinutes,
+          expiredStatus: currentProfile.expiredStatus || 'stale',
         });
       const isSummaryPin = !showIndividuals;
       const variant = isSummaryPin ? 'summary' : 'detail';

@@ -1,3 +1,5 @@
+import { availabilityStatus, tokyoClock } from '../../aedNavi/availability.js'
+
 /**
  * ピンレイヤープロファイル
  * ========================
@@ -96,10 +98,15 @@ export const PIN_LAYER_PROFILES = {
     densityDash: '',
     densityMaxZoom: 11,
     individualZoom: 11,
-    statusAliases: { listed: ['listed', '掲載中'] },
-    defaultStatus: 'listed',
-    icons: { listed: '' },
-    representativeStatus: 'listed',
+    statusAliases: {
+      open: ['open'], closed: ['closed'], unknown: ['unknown', 'listed'],
+    },
+    defaultStatus: 'unknown',
+    statusColors: { open: '#087e63', closed: '#9c6432', unknown: '#65758b' },
+    icons: { open: '', closed: '', unknown: '' },
+    representativeStatus: 'unknown',
+    statusContext: tokyoClock,
+    statusForItem: (item, clock) => availabilityStatus(item.properties, clock),
     placement: 'point',
     individualKind: 'poi',
   },

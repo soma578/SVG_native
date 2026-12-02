@@ -110,11 +110,21 @@
   }
 
   async function fillAedNaviDetails(table, target) {
-    let feature
-    try { feature = JSON.parse(target.getAttribute('data-feature') || '{}') } catch { return }
-    const id = Number(feature?.properties?.aedId || String(feature?.id || '').replace(/^aed-navi-/, ''))
-    const lat = Number(feature?.lat)
-    const lng = Number(feature?.lon)
+    let feature = {}
+    try { feature = JSON.parse(target.getAttribute('data-feature') || '{}') } catch { /* SVGMap POI copies may omit this attribute. */ }
+    const metadata = window.svgMap.parseEscapedCsvLine(target.getAttribute('content') || '')
+    const contentId = metadata[0]
+    const rawId = feature?.properties?.aedId || feature?.id || contentId
+    const id = Number(String(rawId).replace(/^aed-navi-/, ''))
+    const coordinate = (value, fallback) => {
+      if (fallback != null && fallback !== '' && Number.isFinite(Number(fallback))) return Number(fallback)
+      if (!value) return NaN
+      const parts = String(value).split(',').map(Number)
+      return parts.length > 0 && parts.every(Number.isFinite)
+        ? parts.reduce((sum, part) => sum + part, 0) / parts.length : NaN
+    }
+    const lat = coordinate(target.getAttribute('lat'), feature?.lat)
+    const lng = coordinate(target.getAttribute('lng'), feature?.lon)
     if (!Number.isSafeInteger(id) || id < 1 || !Number.isFinite(lat) || !Number.isFinite(lng)) return
     const status = document.createElement('tr')
     appendCell(status, '詳細')
@@ -129,7 +139,9 @@
       const heading = table.rows[0]
       const layerRow = [...table.rows].find((row) => row.cells?.[0]?.textContent === 'title/Layer')
       table.replaceChildren(heading, ...(layerRow ? [layerRow] : []))
-      aedNaviImageUrls(record.imagelist).forEach((url, index) => appendRow(table, `設置画像${index + 1}`, url))
+      const photos = aedNaviImageUrls(record.imagelist)
+      if (photos.length) photos.forEach((url, index) => appendRow(table, `設置画像${index + 1}`, url))
+      else appendRow(table, '設置画像', '公式データに登録写真はありません')
       for (const [label, key] of [
         ['設置場所名', 'place_name'], ['設置場所住所', 'place_address'],
         ['設置場所詳細', 'place_notes'], ['設置場所区分', 'place_type_name'],
@@ -138,6 +150,9 @@
         ['AEDの利用補足', 'avail_info'], ['24時間利用可', 'always_avail_name'],
         ['利用時間の補足', 'avail_notes'],
       ]) appendRow(table, label, record[key] || '-')
+      appendRow(table, '掲載時間の目安', {
+        open: '通常の掲載時間内', closed: '通常の掲載時間外', unknown: '時間情報なし',
+      }[metadata[2]] || '時間情報なし')
       if (Number(record.always_avail) !== 1) {
         for (const [label, key] of [
           ['月曜日', 'monday'], ['火曜日', 'tueday'], ['水曜日', 'wedday'], ['木曜日', 'thursday'],

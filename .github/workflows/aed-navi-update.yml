@@ -1,8 +1,8 @@
-name: Refresh Okayama AED N@VI data
+name: Refresh national AED N@VI QTCT data
 
 on:
   schedule:
-    - cron: '*/30 * * * *'
+    - cron: '17 */6 * * *'
   workflow_dispatch:
 
 permissions:
@@ -15,7 +15,7 @@ concurrency:
 jobs:
   update:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -23,10 +23,10 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci
-      - run: npm run data:aed-navi
+      - run: npm run data:aed-navi:national
       - name: Commit refreshed snapshot
         run: |
-          git add svgmapAppLayers/appLayers/aedNavi/data/okayama.json
+          git add svgmapAppLayers/appLayers/aedNavi/data/qtct
           if git diff --cached --quiet; then exit 0; fi
-          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Refresh Okayama AED N@VI snapshot'
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Refresh national AED N@VI QTCT snapshot'
           git push origin HEAD:main

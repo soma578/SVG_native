@@ -103,6 +103,61 @@
     } catch { return false }
   }
 
+  function aedNaviImageUrls(raw) {
+    return String(raw || '').split(',')
+      .filter((name) => /^(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+\.(?:jpe?g|png|webp)$/i.test(name))
+      .map((name) => `https://aed-navi.jp/files/share/${name.split('/').map(encodeURIComponent).join('/')}`)
+  }
+
+  async function fillAedNaviDetails(table, target) {
+    let feature
+    try { feature = JSON.parse(target.getAttribute('data-feature') || '{}') } catch { return }
+    const id = Number(feature?.properties?.aedId || String(feature?.id || '').replace(/^aed-navi-/, ''))
+    const lat = Number(feature?.lat)
+    const lng = Number(feature?.lon)
+    if (!Number.isSafeInteger(id) || id < 1 || !Number.isFinite(lat) || !Number.isFinite(lng)) return
+    const status = document.createElement('tr')
+    appendCell(status, '詳細')
+    appendCell(status, '公式情報を取得しています')
+    table.appendChild(status)
+    try {
+      const query = new URLSearchParams({ id: String(id), lat: String(lat), lng: String(lng) })
+      const response = await fetch(`/api/aed-navi-detail?${query}`, { cache: 'no-store' })
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      const { record } = await response.json()
+      if (!record || Number(record.id) !== id) throw new Error('AED detail mismatch')
+      const heading = table.rows[0]
+      const layerRow = [...table.rows].find((row) => row.cells?.[0]?.textContent === 'title/Layer')
+      table.replaceChildren(heading, ...(layerRow ? [layerRow] : []))
+      aedNaviImageUrls(record.imagelist).forEach((url, index) => appendRow(table, `設置画像${index + 1}`, url))
+      for (const [label, key] of [
+        ['設置場所名', 'place_name'], ['設置場所住所', 'place_address'],
+        ['設置場所詳細', 'place_notes'], ['設置場所区分', 'place_type_name'],
+        ['情報源', 'source_name'], ['備考', 'notes'],
+        ['設置管理者の確認', 'confirm_name'], ['使用の了承', 'avail_name'],
+        ['AEDの利用補足', 'avail_info'], ['24時間利用可', 'always_avail_name'],
+        ['利用時間の補足', 'avail_notes'],
+      ]) appendRow(table, label, record[key] || '-')
+      if (Number(record.always_avail) !== 1) {
+        for (const [label, key] of [
+          ['月曜日', 'monday'], ['火曜日', 'tueday'], ['水曜日', 'wedday'], ['木曜日', 'thursday'],
+          ['金曜日', 'friday'], ['土曜日', 'satday'], ['日曜日', 'sunday'], ['祝日', 'holiday'],
+        ]) {
+          const from = record[`${key}_avail_from`]
+          const to = record[`${key}_avail_to`]
+          appendRow(table, label, from === '00:00' && to === '00:00'
+            ? '不明または補足参照' : `${from || '-'}～${to || '-'}`)
+        }
+      }
+      appendRow(table, '情報更新日時', record.updated_at || '-')
+      appendRow(table, '出典', 'AED N@VI')
+      appendRow(table, '出典公式ページ', 'https://aed-navi.jp/map')
+    } catch (error) {
+      status.cells[1].textContent = '公式詳細を取得できませんでした。公式地図をご確認ください。'
+      console.warn('[aed-navi] property detail unavailable', error)
+    }
+  }
+
   function customShowPoiProperty(target) {
     const table = document.createElement('table')
     table.style.cssText = 'table-layout:fixed;width:100%;border:solid orange;border-collapse:collapse;font-size:12px'
@@ -124,7 +179,7 @@
         ? layerName : [title, layerName].filter(Boolean).join('/'))
       metadata.forEach((value, index) => {
         const field = schema[index] || String(index)
-        if ((title === 'AED N@VI 設置情報（岡山県）' || layerName === 'AED N@VI 設置情報（岡山県）')
+        if ((title?.startsWith('AED N@VI 設置情報') || layerName?.startsWith('AED N@VI 設置情報'))
           && /^設置画像\d+$/.test(field) && (!value || value === '-')) return
         appendRow(table, field, value)
       })
@@ -138,6 +193,10 @@
     if (target.hasAttribute('lng')) appendRow(table, 'longitude', target.getAttribute('lng'))
 
     window.svgMap.showModal(table, 400, 600)
+    if (target.getAttribute('data-title') === 'AED N@VI 設置情報（全国）'
+      || target.getAttribute('data-layername') === 'AED N@VI 設置情報（全国）') {
+      void fillAedNaviDetails(table, target)
+    }
   }
 
   // Imported by svgmap-bootstrap after svgMap exists and before initLoad().

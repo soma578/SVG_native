@@ -1,74 +1,95 @@
 import { test, expect } from '@playwright/test'
 
-test('Okayama AED layer loads official snapshot and SVGMap properties', async ({ page }) => {
+const title = 'AED N@VI 設置情報（全国）'
+
+async function layerFrame(page) {
+  await expect.poll(() => page.frames().some((frame) => frame.url().includes('/aedNavi/aedNavi.html'))).toBe(true)
+  return page.frames().find((frame) => frame.url().includes('/aedNavi/aedNavi.html'))
+}
+
+test('national AEDs use evacuation-style QTCT density and 26px individual pins', async ({ page }) => {
+  const failedRequests = new Map()
+  page.on('response', (response) => {
+    if (response.status() >= 400) failedRequests.set(response.url(), response.status())
+  })
   await page.goto('/svgmap.html', { waitUntil: 'domcontentloaded' })
-  await expect.poll(() => page.evaluate(() => {
-    try { return window.svgMap?.getRootLayersProps?.().length || 0 } catch { return 0 }
-  })).toBeGreaterThan(0)
-  await page.evaluate(() => {
-    const layer = window.svgMap.getRootLayersProps().find((entry) => entry.title === 'AED N@VI 設置情報（岡山県）')
-    if (!layer) throw new Error('AED layer not registered')
-    window.svgMap.setGeoViewPort(34.65, 133.90, 0.3, 0.3)
+  await expect.poll(() => page.evaluate(() => window.svgMap?.getRootLayersProps?.().length || 0)).toBeGreaterThan(0)
+  await page.evaluate((name) => {
+    const layer = window.svgMap.getRootLayersProps().find((entry) => entry.title === name)
+    if (!layer) throw new Error('AED layer missing')
     window.svgMap.setRootLayersProps(layer.id, true, false)
     window.svgMap.refreshScreen()
-  })
-  await expect.poll(() => page.frames().some((frame) => frame.url().includes('/aedNavi/aedNavi.html'))).toBe(true)
-  const frame = page.frames().find((entry) => entry.url().includes('/aedNavi/aedNavi.html'))
-  await expect(frame.locator('#status')).toContainText('画面内')
+  }, title)
+  const frame = await layerFrame(page)
+  await frame.waitForLoadState('domcontentloaded')
   await page.evaluate(() => {
-    window.svgMap.setGeoViewPort(34.65, 133.90, 0.3, 0.3)
+    window.svgMap.setGeoViewPort(34, 132, 3, 4)
     window.svgMap.refreshScreen()
   })
-  await expect.poll(() => page.evaluate(() => {
-    const box = window.svgMap.getGeoViewBox()
-    return box.x > 133 && box.x < 134 && box.y > 34 && box.y < 35
-  })).toBe(true)
-  await frame.evaluate(() => window.dispatchEvent(new Event('zoomPanMap')))
-  await expect.poll(() => frame.evaluate(() => window.svgImage.getElementById('aedPoints').querySelectorAll('use').length))
-    .toBeGreaterThan(10)
-  const details = await frame.evaluate(() => {
-    const markers = [...window.svgImage.getElementById('aedPoints').querySelectorAll('use')]
-    const marker = markers.find((node) => node.getAttribute('data-record-id') === '41329')
-    return { count: markers.length, properties: window.svgImage.documentElement.getAttribute('property')?.split(','),
-      rawContent: marker?.getAttribute('content'),
-      values: marker && window.svgMap.parseEscapedCsvLine(marker.getAttribute('content')),
-      title: marker?.getAttribute('data-title') }
-  })
-  expect(details.count).toBeGreaterThan(10)
-  expect(details.properties.slice(0, 8)).toEqual(['設置画像1', '設置画像2', '設置画像3', '設置画像4', '設置画像5', '設置場所名', '設置場所住所', '設置場所詳細'])
-  expect(details.properties.length).toBe(details.values.length)
-  expect(details.values[0]).toMatch(/^https:\/\/aed-navi\.jp\/files\/share\/.+\.jpg$/)
-  const imageWidth = await page.evaluate((url) => new Promise((resolve) => {
-    const image = new Image()
-    image.onload = () => resolve(image.naturalWidth)
-    image.onerror = () => resolve(0)
-    image.src = url
-  }), details.values[0])
-  expect(imageWidth).toBeGreaterThan(0)
-  expect(details.values[5]).toBe('ホテルグランヴィア岡山')
-  expect(details.values[9]).toBe('サポーター')
-  expect(details.values.at(-2)).toBe('AED N@VI')
-  expect(details.values.at(-1)).toBe('https://aed-navi.jp/map')
-  expect(details.title).toBe('AED N@VI 設置情報（岡山県）')
+  await expect.poll(() => frame.evaluate(() =>
+    window.svgImage?.querySelector('[data-density-layer="aedNavi"]')?.getAttribute('data-density-shape')),
+    { timeout: 30000 })
+    .toBe('pixel-raster')
+  expect(await frame.evaluate(() => Number(window.svgImage.documentElement.getAttribute('data-native-poi-count'))))
+    .toBeLessThan(200)
+
   await page.evaluate(() => {
-    const original = window.svgMap.setShowPoiProperty.bind(window.svgMap)
-    window.svgMap.setShowPoiProperty = (callback, ...args) => {
-      window.__aedPropertyRenderer = callback
-      return original(callback, ...args)
+    window.svgMap.setGeoViewPort(34.644, 133.898, 0.02, 0.02)
+    window.svgMap.refreshScreen()
+  })
+  await expect.poll(() => frame.evaluate(() => Number(window.svgImage?.documentElement?.getAttribute('data-native-poi-count'))),
+    { timeout: 30000 }).toBeGreaterThan(0)
+  const marker = await frame.evaluate(() => {
+    const point = window.svgImage.querySelector('use[data-feature-id^="aed-navi-"]')
+    const icon = window.svgImage.getElementById('rep-pin-aedNavi-listed-detail')
+    return {
+      id: point?.getAttribute('data-feature-id'),
+      href: point?.getAttribute('xlink:href'),
+      content: point?.getAttribute('content'),
+      feature: point?.getAttribute('data-feature'),
+      iconRadius: icon?.querySelector('circle')?.getAttribute('r'),
+      schema: window.svgImage.documentElement.getAttribute('property'),
     }
   })
+  expect(marker.id).toMatch(/^aed-navi-\d+$/)
+  expect(marker.href).toBe('#rep-pin-aedNavi-listed-detail')
+  expect(marker.iconRadius).toBe('12')
+  expect(marker.schema.split(',')).toHaveLength(10)
+  expect(marker.content.split(',')).toHaveLength(10)
+  expect(JSON.parse(marker.feature).properties.aedId).toBeGreaterThan(0)
+  expect(await frame.evaluate(() => Number(window.svgImage.documentElement.getAttribute('data-native-poi-count'))))
+    .toBeLessThan(200)
+  expect([...failedRequests].filter(([url]) => url.includes('/aedNavi/'))).toEqual([])
+})
+
+test('AED property image itself opens the official photo', async ({ page }) => {
+  await page.route('**/api/aed-navi-detail?*', (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ record: { id: 41329, place_name: '試験用AED',
+      place_address: '岡山県岡山市', imagelist: 'photos/example.jpg', updated_at: '2026-11-30' } }),
+  }))
+  await page.goto('/svgmap.html', { waitUntil: 'domcontentloaded' })
+  await expect.poll(() => page.evaluate(() => Boolean(window.svgMap?.setShowPoiProperty))).toBe(true)
+  await page.evaluate(() => {
+    window.svgMap.setShowPoiProperty = (fn) => { window.__aedPropertyHandler = fn }
+  })
   await page.addScriptTag({ url: '/customShowPoiProperty.js' })
-  await page.evaluate(({ properties, rawContent }) => {
-    const document = new DOMParser().parseFromString('<svg xmlns="http://www.w3.org/2000/svg"><use/></svg>', 'image/svg+xml')
-    document.documentElement.setAttribute('property', properties.join(','))
-    const marker = document.documentElement.firstElementChild
-    marker.setAttribute('data-title', 'AED N@VI 設置情報（岡山県）')
-    marker.setAttribute('content', rawContent)
-    window.svgMap.showModal = (table) => { window.document.body.appendChild(table) }
-    window.__aedPropertyRenderer(marker)
-  }, details)
-  const linkedPicture = page.locator('a:has(img[alt="設置画像1"])')
-  await expect(linkedPicture).toBeVisible()
-  expect(await linkedPicture.textContent()).toBe('')
-  await expect.poll(() => linkedPicture.locator('img').evaluate((image) => image.naturalWidth)).toBeGreaterThan(0)
+  await page.evaluate((name) => {
+    const doc = document.implementation.createDocument('http://www.w3.org/2000/svg', 'svg')
+    doc.documentElement.setAttribute('property', 'ID,名称,状態,住所,地域,管理者,概要,自治体コード,出典,出典公式ページ')
+    const point = doc.createElementNS('http://www.w3.org/2000/svg', 'use')
+    point.setAttribute('data-title', name)
+    point.setAttribute('data-feature', JSON.stringify({ id: 'aed-navi-41329', lat: 34.65, lon: 133.90, properties: { aedId: 41329 } }))
+    point.setAttribute('content', 'aed-navi-41329,AED,listed,,,,,,AED N@VI,https://aed-navi.jp/map')
+    doc.documentElement.appendChild(point)
+    window.svgMap.showModal = (table) => { window.__aedPropertyTable = table }
+    window.__aedPropertyHandler(point)
+  }, title)
+  await expect.poll(() => page.evaluate(() => window.__aedPropertyTable?.textContent || '')).toContain('試験用AED')
+  const photo = await page.evaluate(() => {
+    const image = window.__aedPropertyTable.querySelector('img[alt="設置画像1"]')
+    return { src: image?.src, href: image?.closest('a')?.href }
+  })
+  expect(photo.src).toBe('https://aed-navi.jp/files/share/photos/example.jpg')
+  expect(photo.href).toBe(photo.src)
 })

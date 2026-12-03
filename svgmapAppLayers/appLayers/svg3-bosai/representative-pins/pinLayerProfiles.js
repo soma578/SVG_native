@@ -89,6 +89,7 @@ export const PIN_LAYER_PROFILES = {
   aedNavi: {
     label: 'AED N@VI',
     propertyTitle: 'AED N@VI 設置情報（全国）',
+    displayTitle: () => 'AED設置場所',
     includeAttributionInMetadata: true,
     attribution: { label: 'AED N@VI', url: 'https://aed-navi.jp/map' },
     symbol: '+',

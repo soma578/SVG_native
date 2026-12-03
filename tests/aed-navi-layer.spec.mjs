@@ -54,6 +54,7 @@ test('national AEDs use evacuation-style QTCT density and 26px individual pins',
       id: point?.getAttribute('data-feature-id'),
       href: point?.getAttribute('xlink:href'),
       content: point?.getAttribute('content'),
+      title: point?.getAttribute('xlink:title'),
       feature: point?.getAttribute('data-feature'),
       iconRadius: icon?.querySelector('circle')?.getAttribute('r'),
       schema: window.svgImage.documentElement.getAttribute('property'),
@@ -64,6 +65,8 @@ test('national AEDs use evacuation-style QTCT density and 26px individual pins',
   expect(marker.iconRadius).toBe('12')
   expect(marker.schema.split(',')).toHaveLength(10)
   expect(marker.content.split(',')).toHaveLength(10)
+  expect(marker.title).toBe('AED設置場所')
+  expect(marker.content.split(',')[1]).toBe('AED設置場所')
   expect(JSON.parse(marker.feature).properties.aedId).toBeGreaterThan(0)
   expect(marker.content.split(',')[2]).toBe(JSON.parse(marker.feature).status)
   expect(await frame.evaluate(() => Number(window.svgImage.documentElement.getAttribute('data-native-poi-count'))))
@@ -102,8 +105,11 @@ test('clicking an AED pin with a photo opens the official image', async ({ page 
   const lat = 34.666269
   const lon = 133.918584
   let detailRequests = 0
-  await page.route('**/api/aed-navi-detail?*', (route) => {
+  let releaseDetail
+  const pendingDetail = new Promise((resolve) => { releaseDetail = resolve })
+  await page.route('**/api/aed-navi-detail?*', async (route) => {
     detailRequests++
+    await pendingDetail
     return route.fulfill({
       status: 200, contentType: 'application/json',
       body: JSON.stringify({ record: { id, place_name: '写真ありのAED',
@@ -140,10 +146,15 @@ test('clicking an AED pin with a photo opens the official image', async ({ page 
     .toBe('#rep-pin-aedNavi-unknown-detail')
   expect(await frame.evaluate(() => window.svgImage.getElementById('rep-pin-aedNavi-unknown-detail')
     ?.querySelector('circle')?.getAttribute('fill'))).toBe('#65758b')
+  expect(await frame.evaluate((targetId) => window.svgImage
+    .querySelector(`use[data-feature-id="aed-navi-${targetId}"]`)?.getAttribute('xlink:title'), id))
+    .toBe('AED設置場所')
   const point = await page.evaluate(({ lat, lon }) => window.svgMap.geo2Screen(lat, lon), { lat, lon })
   await page.mouse.click(point.x, point.y)
   await page.locator('#ticker td span').first().dispatchEvent('mousedown')
   await expect.poll(() => detailRequests, { timeout: 15000 }).toBeGreaterThan(0)
+  expect(await page.evaluate(() => window.__aedModalContent || null)).toBeNull()
+  releaseDetail()
   await expect.poll(() => page.evaluate(() => {
     const image = window.__aedModalContent?.querySelector('img[alt="設置画像1"]')
     return image && { src: image.src, href: image.closest('a')?.href }
@@ -151,6 +162,7 @@ test('clicking an AED pin with a photo opens the official image', async ({ page 
     src: 'https://aed-navi.jp/files/share/15/1561d8cac878769b5526bea495f1f1ac.png',
     href: 'https://aed-navi.jp/files/share/15/1561d8cac878769b5526bea495f1f1ac.png',
   })
+  expect(await page.evaluate(() => window.__aedModalContent?.textContent)).toContain('写真ありのAED')
   await expect.poll(() => page.evaluate(() => {
     const image = window.__aedModalContent?.querySelector('img[alt="設置画像1"]')
     return Boolean(image?.complete && image.naturalWidth > 0)

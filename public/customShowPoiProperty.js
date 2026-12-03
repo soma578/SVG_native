@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: MPL-2.0
 (() => {
   const imagePath = /\.(?:gif|jpe?g|png|svg|webp)$/i
+  let propertyRequestId = 0
 
   function appendCell(row, value, header = false) {
     const cell = document.createElement(header ? 'th' : 'td')
@@ -207,11 +208,17 @@
     if (target.hasAttribute('lat')) appendRow(table, 'latitude', target.getAttribute('lat'))
     if (target.hasAttribute('lng')) appendRow(table, 'longitude', target.getAttribute('lng'))
 
-    window.svgMap.showModal(table, 400, 600)
+    const requestId = ++propertyRequestId
     if (target.getAttribute('data-title') === 'AED N@VI 設置情報（全国）'
       || target.getAttribute('data-layername') === 'AED N@VI 設置情報（全国）') {
-      void fillAedNaviDetails(table, target)
+      // SVGMap removes temporary POI attributes after this callback returns.
+      // Start the fetch now, then open the completed table only for the latest click.
+      void fillAedNaviDetails(table, target).then(() => {
+        if (requestId === propertyRequestId) window.svgMap.showModal(table, 400, 600)
+      })
+      return
     }
+    window.svgMap.showModal(table, 400, 600)
   }
 
   // Imported by svgmap-bootstrap after svgMap exists and before initLoad().

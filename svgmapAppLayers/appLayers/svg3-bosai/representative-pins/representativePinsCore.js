@@ -923,6 +923,9 @@ export const initRepresentativePinsLayer = ({
       if (!item.representative && override == null && typeof currentProfile.statusForItem === 'function') {
         item = { ...item, status: currentProfile.statusForItem(item, statusContext) };
       }
+      if (typeof currentProfile.displayTitle === 'function') {
+        item = { ...item, title: currentProfile.displayTitle(item) };
+      }
       const status = item.representative && currentProfile.representativeStatus
         ? currentProfile.representativeStatus
         : displayStatusForObservation(normalizeStatus(item.status), {
